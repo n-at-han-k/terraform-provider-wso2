@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 )
 
 // Client is the API client used to interact with the API.
@@ -30,19 +31,47 @@ func NewClient(baseURL string) *Client {
 }
 
 // DoRequest executes an HTTP request and returns the response body.
+// DoRequest is Create's version, and the one everything else is written in
+// terms of: a create may answer nothing but a Location header, and the
+// identifier is in it.
 func (c *Client) DoRequest(ctx context.Context, method, path string, body interface{}) ([]byte, error) {
+	respBody, _, err := c.doRequest(ctx, method, path, body)
+
+	return respBody, err
+}
+
+// DoCreateRequest also hands back the Location header. WSO2 answers a tenant
+// and an application create with 201 and no body at all, so that header is the
+// only place the new resource's identifier appears.
+func (c *Client) DoCreateRequest(ctx context.Context, method, path string, body interface{}) ([]byte, string, error) {
+	return c.doRequest(ctx, method, path, body)
+}
+
+// IDFromLocation reads the identifier off a Location header: it is the last
+// segment, whether the server answered an absolute URL or a bare path.
+func IDFromLocation(location string) string {
+	trimmed := strings.TrimRight(location, "/")
+
+	if cut := strings.LastIndex(trimmed, "/"); cut >= 0 {
+		return trimmed[cut+1:]
+	}
+
+	return trimmed
+}
+
+func (c *Client) doRequest(ctx context.Context, method, path string, body interface{}) ([]byte, string, error) {
 	var reqBody io.Reader
 	if body != nil {
 		jsonBody, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("error marshaling request body: %w", err)
+			return nil, "", fmt.Errorf("error marshaling request body: %w", err)
 		}
 		reqBody = bytes.NewBuffer(jsonBody)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, reqBody)
 	if err != nil {
-		return nil, fmt.Errorf("error creating request: %w", err)
+		return nil, "", fmt.Errorf("error creating request: %w", err)
 	}
 
 	if body != nil {
@@ -61,18 +90,18 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, body interf
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("error making request: %w", err)
+		return nil, "", fmt.Errorf("error making request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("error reading response body: %w", err)
+		return nil, "", fmt.Errorf("error reading response body: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, "", fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
-	return respBody, nil
+	return respBody, resp.Header.Get("Location"), nil
 }
