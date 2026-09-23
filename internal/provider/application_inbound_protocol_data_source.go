@@ -5,9 +5,12 @@ import (
 	"context"
 	"fmt"
 
+	"encoding/json"
+
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/n-at-han-k/terraform-provider-wso2/internal/client"
@@ -31,9 +34,26 @@ func (d *ApplicationInboundProtocolDataSource) Schema(_ context.Context, _ datas
 	resp.Schema = schema.Schema{
 		Description: "Fetches a application_inbound_protocol data source.",
 		Attributes: map[string]schema.Attribute{
+			"name": schema.StringAttribute{
+				Required:    true,
+				Description: "",
+			},
+			"config_name": schema.StringAttribute{
+				Required:    true,
+				Description: "",
+			},
+			"properties": schema.StringAttribute{
+				CustomType:  jsontypes.NormalizedType{},
+				Computed:    true,
+				Description: "",
+			},
 			"application_id": schema.StringAttribute{
 				Required:    true,
-				Description: "Identifier of the applicationId.",
+				Description: "Identifier of the parent applicationId.",
+			},
+			"inbound_protocol_id": schema.StringAttribute{
+				Required:    true,
+				Description: "Identifier of the inboundProtocolId.",
 			},
 		},
 	}
@@ -64,13 +84,19 @@ func (d *ApplicationInboundProtocolDataSource) Read(ctx context.Context, req dat
 		return
 	}
 
-	respBody, err := d.client.DoRequest(ctx, "GET", fmt.Sprintf("/applications/%v/inbound-protocols/", config.ApplicationId.ValueString()), nil)
+	respBody, err := d.client.DoRequest(ctx, "GET", fmt.Sprintf("/applications/%v/inbound-protocols/%v", config.ApplicationId.ValueString(), config.InboundProtocolId.ValueString()), nil)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading application_inbound_protocol", err.Error())
 		return
 	}
 
-	_ = respBody
+	var result client.CustomInboundProtocolConfiguration
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		resp.Diagnostics.AddError("Error parsing response", err.Error())
+		return
+	}
+
+	config.FromClientModel(&result)
 
 	tflog.Trace(ctx, "read application_inbound_protocol data source")
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
